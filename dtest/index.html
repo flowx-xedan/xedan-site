@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>تجربة قراءة الملف</title>
+<style>
+body{font-family:system-ui,Tahoma,sans-serif;margin:0;padding:16px;background:#f4f5f7;color:#111;max-width:640px;margin-inline:auto}
+h1{font-size:20px}
+label{display:block;margin:12px 0 4px;font-weight:bold}
+input{width:100%;box-sizing:border-box;padding:12px;font-size:16px;border:1px solid #bbb;border-radius:8px;direction:ltr}
+button{width:100%;margin-top:12px;padding:14px;font-size:17px;border:0;border-radius:8px;background:#14304f;color:#fff}
+button.alt{background:#555}
+.box{margin-top:16px;padding:14px;border-radius:10px;background:#fff;border:2px solid #ccc;line-height:1.8}
+.ok{border-color:#1a8f3c}.bad{border-color:#c62828}
+.big{font-size:19px;font-weight:bold}
+table{width:100%;border-collapse:collapse;margin-top:8px}
+td{border-bottom:1px solid #eee;padding:6px 2px}
+.small{font-size:13px;color:#555;direction:ltr;text-align:left;word-break:break-all}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<h1>تجربة: الصفحة تقرا ملف من جوجل درايف</h1>
+<div id="form">
+  <label for="key">مفتاح جوجل (API key)</label>
+  <input id="key" type="password" autocomplete="off">
+  <label for="link">لينك الملف من الدرايف</label>
+  <input id="link" autocomplete="off">
+  <button id="go">اقرا الملف</button>
+</div>
+<button id="again" hidden>اقرا تاني</button>
+<div id="out" class="box" hidden></div>
+<button id="copy" class="alt" hidden>انسخ لينك الزبون</button>
+<div id="cust" class="small"></div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+let cur = null;
+function store(k, v){ try{ if(v===undefined) return localStorage.getItem(k)||''; localStorage.setItem(k,v);}catch(e){ return ''; } }
+function fileId(s){
+  s = s.trim();
+  const m = s.match(/\/d\/([-\w]{10,})/) || s.match(/[?&]id=([-\w]{10,})/);
+  if (m) return m[1];
+  return /^[-\w]{20,}$/.test(s) ? s : '';
+}
+function el(tag, text, cls){ const e=document.createElement(tag); if(text!==undefined) e.textContent=text; if(cls) e.className=cls; return e; }
+function show(ok, lines, detail){
+  const o=$('out'); o.hidden=false; o.className='box '+(ok?'ok':'bad'); o.textContent='';
+  o.appendChild(el('div', lines[0], 'big'));
+  lines.slice(1).forEach(t=>o.appendChild(el('div',t)));
+  if(detail) o.appendChild(el('div',detail,'small'));
+}
+function why(status, text){
+  if(/REFERRER|referer|referrer/i.test(text)) return 'المفتاح رافض الموقع ده. راجع «Websites» في إعدادات المفتاح.';
+  if(/SERVICE_BLOCKED|are blocked/i.test(text)) return 'المفتاح مش مسموح له بـ Google Drive API. راجع «API restrictions».';
+  if(/has not been used|SERVICE_DISABLED|is disabled/i.test(text)) return 'Google Drive API مش متفعّلة في المشروع ده.';
+  if(/API_KEY_INVALID|API key not valid/i.test(text)) return 'المفتاح مكتوب غلط.';
+  if(status===404) return 'الملف مش متشارك «أي حد معاه اللينك»، أو اللينك غلط، أو الملف اتمسح.';
+  if(/automated queries/i.test(text)) return 'جوجل وقفت الطلب مؤقتًا. جرّب كمان شوية وقول لي.';
+  return 'خطأ رقم ' + status;
+}
+async function read(){
+  const {id,key} = cur;
+  show(true, ['بيقرا…']);
+  const base = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(id);
+  const t0 = performance.now();
+  try{
+    const r = await fetch(base + '?alt=media&key=' + encodeURIComponent(key), {cache:'no-store'});
+    if(!r.ok){ const t = await r.text(); show(false, ['❌ ما قراش الملف', why(r.status,t)], r.status+' '+t.slice(0,300)); return; }
+    const text = await r.text();
+    const ms = Math.round(performance.now()-t0);
+    let data;
+    try{ data = JSON.parse(text); }catch(e){ show(false, ['⚠️ الملف اتقرا بس مش هو ملف التجربة','ارفع drive_test_v1.json']); return; }
+    const items = Array.isArray(data.items) ? data.items : [];
+    show(true, ['✅ الملف اتقرا', 'نسخة الملف: ' + data.version, 'عدد الأصناف: ' + items.length,
+      'الحجم: ' + Math.round(new Blob([text]).size/1024) + ' كيلو', 'وقت التحميل: ' + (ms/1000).toFixed(1) + ' ثانية',
+      'وقت القراءة: ' + new Date().toLocaleTimeString('ar-EG')]);
+    const tb = el('table');
+    items.slice(0,5).forEach(it=>{ const tr=el('tr'); tr.appendChild(el('td',it.n)); tr.appendChild(el('td',String(it.price))); tb.appendChild(tr); });
+    $('out').appendChild(tb);
+    $('copy').hidden = false;
+  }catch(e){
+    show(false, ['❌ ما وصلش لجوجل', 'اتأكد من النت، وصوّر الشاشة.'], String(e));
+  }
+}
+function fromHash(){
+  const p = new URLSearchParams(location.hash.slice(1));
+  return p.get('id') && p.get('k') ? {id:p.get('id'), key:p.get('k')} : null;
+}
+$('go').onclick = () => {
+  const key = $('key').value.trim(), id = fileId($('link').value);
+  if(!key){ show(false,['اكتب المفتاح']); return; }
+  if(!id){ show(false,['لينك الملف مش مظبوط','انسخه من «مشاركة» ← «نسخ الرابط»']); return; }
+  store('dt_key',key); store('dt_link',$('link').value);
+  cur = {id,key}; $('copy').hidden=true; $('cust').textContent=''; read();
+};
+$('again').onclick = read;
+$('copy').onclick = async () => {
+  const u = location.origin + location.pathname + '#' + new URLSearchParams({id:cur.id, k:cur.key});
+  $('cust').textContent = u;
+  try{ await navigator.clipboard.writeText(u); $('copy').textContent='اتنسخ ✔'; }catch(e){ $('copy').textContent='علّم اللينك اللي تحت وانسخه'; }
+};
+function start(){
+  const h = fromHash();
+  if(h){ cur=h; $('form').hidden=true; $('again').hidden=false; read(); }
+  else { $('form').hidden=false; $('again').hidden=true; $('key').value=store('dt_key'); $('link').value=store('dt_link'); }
+}
+addEventListener('hashchange', () => location.reload());
+start();
+</script>
+</body>
+</html>
